@@ -1,0 +1,5 @@
+# Never commit client data
+*backup*.json
+*.csv
+.env*
+.DS_Store
