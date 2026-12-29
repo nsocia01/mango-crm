@@ -10,4 +10,8 @@ A static page (`docs/`) with its data in the `mango-crm` Supabase project. Only 
 4. Put the two emails in `supabase/add-members.sql` and run it.
 5. In the old CRM: Automations > Full backup. In this one: Automations > Load a backup.
 
+## Website leads
+
+`supabase/website-leads.sql` (already applied) lets the Mango Marketing website add a lead: a deal, a note with their message, and a reply task. It can't read or change anything. Over 30 requests an hour are refused, and the website's Google Sheet copy still catches those.
+
 Never commit a backup file or the secret/service_role key.

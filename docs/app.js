@@ -6,7 +6,7 @@ const STYPES=['Monthly','One-time','Free'];
 const SOURCES=['Referral','Facebook','Google','Cold outreach','Walk-in','Networking','Website','Other'];
 const CSTAT=['Onboarding','Active','Renewal due','Paused','Ended'];
 const ACT=['Onboarding','Active','Renewal due'];
-const DEF={stale:{'New lead':1,'Checkup booked':3,'Proposal sent':5},on:{newLead:true,stale:true,proposal:true,autoLost:true,onboard:true,autoActive:true,invoice:true,report:true,renew:true,unpaid:true},p1:3,p2:7,lostDays:14,reviewDay:75,reviewEvery:90,unpaidDays:15,termMonths:3,invoiceLead:2};
+const DEF={stale:{'New lead':1,'Checkup booked':3,'Proposal sent':5},on:{newLead:true,stale:true,proposal:true,autoLost:true,onboard:true,autoActive:true,invoice:true,report:true,renew:true,unpaid:true},p1:3,p2:7,lostDays:14,reviewDay:75,reviewEvery:90,unpaidDays:15,termMonths:3,invoiceLead:2,finalDays:21};
 
 const S={deals:[],clients:[],tasks:[],services:[],notes:[],invoices:[],settings:null};
 const fresh={};
@@ -30,6 +30,13 @@ const daysIn=d=>Math.max(0,Math.floor((Date.now()-(d.stageAt||d.created||Date.no
 const cfg=()=>{const s=S.settings||{};return {...DEF,...s,stale:{...DEF.stale,...(s.stale||{})},on:{...DEF.on,...(s.on||{})}}};
 const av=n=>`<span class="av ${n==='Nathan'?'N':n==='Tanner'?'T':'U'}" title="${esc(n||'No owner')}">${esc((n||'?')[0])}</span>`;
 const byId=(c,id)=>S[c].find(r=>r.id===id);
+// Days since anyone last did something with a deal: moved it, added a note, or finished one of its tasks.
+const touched=d=>Math.max(d.stageAt||d.created||0,...S.notes.filter(n=>n.rid===d.id&&!n.sys).map(n=>n.at||0),...S.tasks.filter(t=>t.done&&t.link?.id===d.id).map(t=>t.doneAt||0));
+const quiet=d=>Math.max(0,Math.floor((Date.now()-(touched(d)||Date.now()))/864e5));
+// Web addresses in plain text become links. The text is escaped first.
+const linkify=v=>esc(v).replace(/https:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)\S)+/g,u=>{const end=u.match(/[.,!?:)]+$/)?.[0]||'',a=end?u.slice(0,-end.length):u;return `<a href="${a}" target="_blank" rel="noopener">${a.replace('https://','')}</a>${end}`});
+const telLink=v=>v?(/\d{3}/.test(v)?`<a href="tel:${esc(String(v).replace(/[^\d+]/g,''))}">${esc(v)}</a>`:esc(v)):'—';
+const mailLink=v=>v?(/^[^\s@]+@[^\s@]+$/.test(v)?`<a href="mailto:${encodeURIComponent(v).replace('%40','@')}">${esc(v)}</a>`:esc(v)):'—';
 const svcName=id=>byId('services',id)?.name||'';
 const match=(...f)=>!q||f.join(' ').toLowerCase().includes(q);
 const live=t=>!t.dismissed;
@@ -56,22 +63,22 @@ let autoBusy=false,autoLast=0;
 function scheduleAuto(){clearTimeout(scheduleAuto.t);scheduleAuto.t=setTimeout(runAuto,1500)}
 async function runAuto(){
   if(!db||!canWrite||autoBusy)return;
-  if(!['deals','clients','tasks','services','invoices','settings'].every(k=>fresh[k]))return;
+  if(!['deals','clients','tasks','services','notes','invoices','settings'].every(k=>fresh[k]))return;
   if(Date.now()-autoLast<20000){scheduleAuto();return}
   autoBusy=true;autoLast=Date.now();let made=0;
   try{
     const c=cfg(),t=today(),now=new Date();
     for(const d of S.deals){
       if(!OPEN.includes(d.stage))continue;
-      const n=daysIn(d);
+      const n=quiet(d);
       if(c.on.autoLost&&d.stage==='Proposal sent'&&n>=+c.lostDays){
-        await patch('deals',d.id,{stage:'Lost',stageAt:Date.now(),lostWhy:'No movement after the proposal'}).catch(()=>{});closeDealTasks(d);
-        log('deal',d.id,`Moved to Lost by automation after ${n} days with no movement on the proposal`,true);made++;continue;
+        if(!S.tasks.some(x=>live(x)&&!x.done&&x.link?.id===d.id&&x.auto==='Follow-up')&&await ensureTask(`auto-quiet-${d.id}-${touched(d)}`,{title:`No movement with ${d.company} for ${n} days: follow up once more or mark it lost`,owner:d.owner||'',due:t,link:L('deal',d),auto:'Follow-up'}))made++;
+        continue;
       }
       const lim=+c.stale[d.stage]||0;
       if(!c.on.stale||!lim||n<lim)continue;
       if(S.tasks.some(x=>live(x)&&!x.done&&x.link?.id===d.id))continue;
-      if(await ensureTask(`auto-stale-${d.id}-${d.stageAt||0}-${Math.floor(n/lim)}`,{title:`Follow up with ${d.company} (${n} days in ${d.stage})`,owner:d.owner||'',due:t,link:L('deal',d),auto:'Follow-up'}))made++;
+      if(await ensureTask(`auto-stale-${d.id}-${touched(d)}`,{title:`Follow up with ${d.company} (${n} day${n===1?'':'s'} with no contact)`,owner:d.owner||'',due:t,link:L('deal',d),auto:'Follow-up'}))made++;
     }
     for(const cl of S.clients){
       const act=ACT.includes(cl.status),monthly=+cl.mrr>0;
@@ -140,15 +147,12 @@ function parseSteps(txt){
   });
 }
 const stepsText=st=>(st||[]).map(s=>`Day ${s.d}: ${s.t}${s.o&&s.o!=='Lead'?` (${s.o})`:''}`).join('\n');
-async function winDeal(d,v){
-  const c=cfg(),cid=uid(),start=v.start||today();
-  const client={name:d.company,contact:d.contact||'',email:d.email||'',phone:d.phone||'',services:v.services||[],mrr:+v.mrr||0,setup:+v.setup||0,status:'Onboarding',owner:d.owner||me,start,billDay:+v.billDay||1,renewal:addMonths(start,+v.term||+c.termMonths||3),nextReview:addDays(start,+c.reviewDay||75),site:d.site||'',dealId:d.id,created:Date.now()};
-  await put('clients',cid,client);
-  await patch('deals',d.id,{stage:'Won',stageAt:Date.now(),clientId:cid,value:client.mrr,setup:client.setup});
+async function startOnboarding(cid,client){
+  const c=cfg(),start=client.start||today();
   let n=0;
   if(c.on.onboard){
     const seen=new Set();
-    for(const sid of client.services){
+    for(const sid of client.services||[]){
       const s=byId('services',sid);if(!s)continue;
       for(const st of s.steps||[]){
         const k=st.t.toLowerCase();if(seen.has(k))continue;seen.add(k);
@@ -157,7 +161,19 @@ async function winDeal(d,v){
       }
     }
   }
-  if(c.on.invoice&&client.setup>0){await put('tasks',`onb-${cid}-dep`,{title:`Send deposit invoice to ${client.name} (${money(client.setup/2)}, half of ${money(client.setup)})`,owner:client.owner,due:start,link:{t:'client',id:cid,name:client.name},auto:'Invoice',amount:client.setup/2,done:false,created:Date.now(),by:'Automation'}).catch(()=>{});n++}
+  if(c.on.invoice&&+client.setup>0){
+    const half=Math.round(+client.setup*50)/100,rest=Math.round((+client.setup-half)*100)/100;
+    const inv=(k,what,amount,due)=>put('tasks',`onb-${cid}-${k}`,{title:`Send ${what} invoice to ${client.name} (${money(amount)}, half of ${money(client.setup)})`,owner:client.owner||'',due,link:{t:'client',id:cid,name:client.name},auto:'Invoice',amount,done:false,created:Date.now(),by:'Automation'}).catch(()=>{});
+    await inv('dep','deposit',half,start);await inv('fin','final',rest,addDays(start,+c.finalDays||21));n+=2;
+  }
+  return n;
+}
+async function winDeal(d,v){
+  const c=cfg(),cid=uid(),start=v.start||today();
+  const client={name:d.company,contact:d.contact||'',email:d.email||'',phone:d.phone||'',services:v.services||[],mrr:+v.mrr||0,setup:+v.setup||0,status:'Onboarding',owner:d.owner||me,start,billDay:+v.billDay||1,...Object.fromEntries(INTAKE.filter(([k])=>d[k]).map(([k])=>[k,d[k]])),renewal:addMonths(start,+v.term||+c.termMonths||3),nextReview:addDays(start,+c.reviewDay||75),site:d.site||'',dealId:d.id,created:Date.now()};
+  await put('clients',cid,client);
+  await patch('deals',d.id,{stage:'Won',stageAt:Date.now(),clientId:cid,value:client.mrr,setup:client.setup});
+  const n=await startOnboarding(cid,client);
   closeDealTasks(d);
   log('deal',d.id,'Marked Won and turned into a client',true);
   log('client',cid,`Won from the pipeline${n?`. ${n} onboarding tasks created.`:'.'}`,true);
@@ -172,11 +188,37 @@ async function remove(c,r,label){
   say(`${label} deleted`,()=>put(c,r.id,copy));
 }
 
+/* ---------- consultation checklist ---------- */
+// To change a question, edit its words. Keep the q_ name, or old answers stop showing.
+const INTAKE=[
+  ['q_want','What do they want, in their own words?'],
+  ['q_goal','What should be different in six months? How will they know it worked?'],
+  ['q_business','What do they do, who are their best customers, and what area do they serve?'],
+  ['q_now','What do they have now? Website, Google Business Profile, social pages'],
+  ['q_tried','What have they tried before, and what did they not like about it?'],
+  ['q_pages','What pages or features do they need?'],
+  ['q_like','Two or three websites or brands they like, and why'],
+  ['q_assets','Do they have a logo, colors and photos? Who will send them?'],
+  ['q_words','Who writes the words, us or them?'],
+  ['q_domain','Do they own a web address? Where was it bought, and who can log in? (Never write passwords here)'],
+  ['q_decide','Who makes the decision, and who approves the work?'],
+  ['q_budget','Budget, one-time and monthly'],
+  ['q_when','When do they need it, and why then?'],
+  ['q_promised','Exactly what did we offer? Price, what’s included, what’s not'],
+  ['q_next','What happens next, who does it, and by what day?']
+];
+function intakeBlock(t,r){
+  const done=INTAKE.filter(([k])=>r[k]);
+  return `<div class="sec card"><div class="head" style="margin:0 0 6px"><h3>Consultation <span class="pill ${done.length===INTAKE.length?'gr':done.length?'or':''}">${done.length} of ${INTAKE.length}</span></h3><button class="btn sm" data-act="intake">${done.length?'Edit answers':'Start checklist'}</button></div>
+  ${done.length?`<details ${open?.more?'open':''} id="qa"><summary class="link" style="cursor:pointer;min-height:32px">See the answers</summary>${done.map(([k,q])=>`<div class="nt"><small>${esc(q)}</small>${linkify(r[k])}</div>`).join('')}</details>`:'<p class="mut" style="font-size:14px">What to ask on the call, so nothing gets lost between you.</p>'}</div>`;
+}
+
 /* ---------- forms ---------- */
 const FORMS={
   deal:{title:r=>r?'Edit deal':'New lead',f:[['company','Business name','text',1],['contact','Contact name'],['pair',[['email','Email','email'],['phone','Phone','tel']]],['service','Interested in','service'],['pair',[['value','Monthly value ($)','number'],['setup','One-time fee ($)','number']]],['pair',[['owner','Owner','person'],['source','Lead source','select',SOURCES]]],['next','Next step']]},
   client:{title:r=>r?'Edit client':'New client',f:[['name','Business name','text',1],['contact','Contact name'],['pair',[['email','Email','email'],['phone','Phone','tel']]],['site','Website','url'],['services','Services','services'],['pair',[['mrr','Monthly ($)','number'],['setup','One-time fee ($)','number']]],['pair',[['status','Status','select',CSTAT],['owner','Account lead','person']]],['pair',[['start','Start date','date'],['renewal','Contract ends','date']]],['billDay','Monthly invoice day (1–28)','number']]},
-  task:{title:r=>r?'Edit task':'New task',f:[['title','Task','text',1],['pair',[['owner','Owner','person'],['due','Due','date']]],['link','Linked to','link']]},
+  task:{title:r=>r?'Edit task':'New task',f:[['title','Task','text',1],['pair',[['owner','Owner','person'],['due','Due','date']]],['link','Linked to','link'],['notes','Notes and links','textarea']]},
+  intake:{title:r=>`Consultation with ${r.company||r.name}`,f:INTAKE.map(([k,q])=>[k,q,'textarea']),ok:'Done'},
   service:{title:r=>r?'Edit service':'New service',f:[['name','Service name','text',1],['pair',[['type','Billing','select',STYPES],['price','Price','text']]],['desc','What’s included','textarea'],['steps','Onboarding steps','textarea','One step per line, like “Day 3: Kickoff call (Tanner)”. Leave off the name to give it to the account lead.']]},
   invoice:{title:r=>`Log an invoice for ${r.name}`,f:[['label','What it’s for','text',1],['pair',[['amount','Amount ($)','number'],['sent','Date sent','date']]]],ok:'Log invoice'},
   won:{title:r=>`Mark ${r.company} as won`,f:[['services','Services sold','services'],['pair',[['mrr','Monthly ($)','number'],['setup','One-time fee ($)','number']]],['pair',[['start','Start date','date'],['billDay','Invoice day (1–28)','number']]],['term','Contract length in months','number']],ok:'Mark won'}
@@ -225,13 +267,15 @@ function openForm(kind,rec,vals){
     else v=rec||{owner:me,status:'Onboarding',start:today(),billDay:1,type:'Monthly',due:kind==='task'?today():'',link:open&&kind==='task'?{t:open.t,id:open.id}:null};
   }
   setVals(kind,v);
-  const d=$('dlg');if(!d.open)d.showModal();
+  $('frm').classList.toggle('many',kind==='intake');
+  const d=$('dlg');if(!d.open)d.showModal();$('dlg').scrollTop=0;
   setTimeout(()=>$('frm').querySelector('input,select,textarea')?.focus(),30);
 }
 function closeForm(){form=null;const d=$('dlg');if(d.open)d.close()}
 async function submitForm(){
   if(!form)return;
   const {kind,id}=form,v=getVals(kind),now=Date.now();
+  if(kind==='intake'){const col=form.col;closeForm();await patch(col,id,v);say('Consultation saved');return}
   if(kind==='won'){const d=byId('deals',id);closeForm();if(d)await winDeal(d,v);return}
   if(kind==='invoice'){const cl=byId('clients',id);closeForm();if(!cl||!v.label)return;await put('invoices',uid(),{cid:cl.id,name:cl.name,amount:+v.amount||0,label:v.label,sent:v.sent||today(),paid:false,created:now,by:me});return}
   if(kind==='deal'){
@@ -244,13 +288,17 @@ async function submitForm(){
   }
   if(kind==='client'){
     if(!v.name)return;
-    if(id){await patch('clients',id,v);closeForm();return}
-    const nid=uid();closeForm();await put('clients',nid,{...v,created:now});log('client',nid,'Client added',true);say(`${v.name} added`);return;
+    const cid=id||uid();closeForm();
+    if(id)await patch('clients',id,v);else{await put('clients',cid,{...v,created:now});log('client',cid,'Client added',true)}
+    // A client added by hand gets the same checklist as a won deal, once services are picked.
+    const n=v.status==='Onboarding'&&v.services.length&&!S.tasks.some(t=>t.id.startsWith(`onb-${cid}-`))?await startOnboarding(cid,v):0;
+    if(n)log('client',cid,`${n} onboarding tasks created.`,true);
+    say(n?`${v.name} saved with ${n} onboarding tasks`:id?'Saved':`${v.name} added`);return;
   }
   if(kind==='task'){
     if(!v.title)return;
     const [lt,lid]=(v.linkKey||'').split(':');const r=lt&&byId(lt==='deal'?'deals':'clients',lid);
-    const data={title:v.title,owner:v.owner,due:v.due,link:r?L(lt,r):null};
+    const data={title:v.title,owner:v.owner,due:v.due,notes:v.notes,link:r?L(lt,r):null};
     closeForm();
     if(id)await patch('tasks',id,data);else await put('tasks',uid(),{...data,done:false,created:now,by:me});
     return;
@@ -269,13 +317,13 @@ function closeDrawer(){open=null;$('drawer').classList.remove('on');$('drawer').
 function taskRow(t){
   const late=!t.done&&t.due&&t.due<today();
   return `<div class="row ${t.done?'done':''}"><input type="checkbox" class="chk" data-act="tick" data-id="${esc(t.id)}" ${t.done?'checked':''} aria-label="Done">
-  <div class="t"><div>${esc(t.title)}</div><small>${t.due?`<span class="${late?'pill red':''}">${esc(fdate(t.due))}</span> `:''}${t.link&&!open?`<button class="link" data-act="openlink" data-t="${esc(t.link.t)}" data-id="${esc(t.link.id)}">${esc(t.link.name)}</button> `:''}${t.auto?`<span class="pill blue">${esc(t.auto)}</span>`:''}</small></div>
+  <div class="t"><div>${linkify(t.title)}</div>${t.notes?`<p class="tn">${linkify(t.notes)}</p>`:''}<small>${t.due?`<span class="${late?'pill red':''}">${esc(fdate(t.due))}</span> `:''}${t.link&&!open?`<button class="link" data-act="openlink" data-t="${esc(t.link.t)}" data-id="${esc(t.link.id)}">${esc(t.link.name)}</button> `:''}${t.auto?`<span class="pill blue">${esc(t.auto)}</span>`:''}</small></div>
   ${av(t.owner)}<button class="x" data-act="edittask" data-id="${esc(t.id)}" aria-label="Edit task">✎</button><button class="x" data-act="deltask" data-id="${esc(t.id)}" aria-label="Delete task">×</button></div>`;
 }
 function notesBlock(t,id){
   const ns=S.notes.filter(n=>n.t===t&&n.rid===id).sort((a,b)=>b.at-a.at);
   return `<div class="sec card"><h3>Notes and activity</h3><div class="addn"><textarea id="nn" placeholder="Add a note, call summary or decision"></textarea><button class="btn pri sm" data-act="addnote">Add</button></div>
-  ${ns.map(n=>`<div class="nt ${n.sys?'sys':''}">${esc(n.text)}<small>${esc(n.by||'')}${n.by?' · ':''}${esc(ftime(n.at))}</small></div>`).join('')||'<p class="mut" style="font-size:14px">Nothing logged yet.</p>'}</div>`;
+  ${ns.map(n=>`<div class="nt ${n.sys?'sys':''}">${linkify(n.text)}<small>${esc(n.by||'')}${n.by?' · ':''}${esc(ftime(n.at))}</small></div>`).join('')||'<p class="mut" style="font-size:14px">Nothing logged yet.</p>'}</div>`;
 }
 function linkedTasks(id){
   const ts=S.tasks.filter(x=>live(x)&&x.link?.id===id).sort((a,b)=>(a.done-b.done)||String(a.due||'9').localeCompare(String(b.due||'9')));
@@ -290,10 +338,11 @@ function billing(c){
 function renderDrawer(){
   if(!open)return;
   const p=$('pane');
+  open.more=!!$('qa')?.open;
   const keep=$('nn')?.value||'',foc=document.activeElement?.id==='nn';
   if(open.t==='deal'){
     const d=byId('deals',open.id);if(!d){p.innerHTML='<p class="mut">This deal was deleted.</p>';return}
-    const stale=OPEN.includes(d.stage)&&daysIn(d)>=(+cfg().stale[d.stage]||99);
+    const stale=OPEN.includes(d.stage)&&quiet(d)>=(+cfg().stale[d.stage]||99);
     p.innerHTML=`<div class="dhead"><div><p class="mut" style="font-size:14px">Deal</p><h2>${esc(d.company)}</h2></div><button class="x" data-act="close" aria-label="Close">×</button></div>
     <div class="card"><div class="facts">
       <div><span>Stage</span><select id="dstage" data-act="stage" data-id="${esc(d.id)}" style="height:36px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:0 6px">${STAGES.map(s=>`<option ${s===d.stage?'selected':''}>${s}</option>`).join('')}</select></div>
@@ -302,14 +351,14 @@ function renderDrawer(){
       <div><span>One-time fee</span>${d.setup?money(d.setup):'—'}</div>
       <div><span>Contact</span>${esc(d.contact||'—')}</div>
       <div><span>Owner</span>${esc(d.owner||'No owner')}</div>
-      <div><span>Email</span>${esc(d.email||'—')}</div>
-      <div><span>Phone</span>${esc(d.phone||'—')}</div>
+      <div><span>Email</span>${mailLink(d.email)}</div>
+      <div><span>Phone</span>${telLink(d.phone)}</div>
       <div><span>Interested in</span>${esc(svcName(d.service)||'—')}</div>
       <div><span>Source</span>${esc(d.source||'—')}</div>
       <div style="grid-column:1/-1"><span>Next step</span>${esc(d.next||'—')}</div>
     </div>
     <div class="acts">${d.stage!=='Won'?`<button class="btn pri sm" data-act="won" data-id="${esc(d.id)}">Mark won</button>`:d.clientId?`<button class="btn sm" data-act="openlink" data-t="client" data-id="${esc(d.clientId)}">Open client</button>`:''}${d.stage!=='Lost'?`<button class="btn sm" data-act="lost" data-id="${esc(d.id)}">Mark lost</button>`:''}<button class="btn sm" data-act="edit" data-k="deal" data-id="${esc(d.id)}">Edit</button><button class="btn sm dan" data-act="del" data-k="deals" data-id="${esc(d.id)}">Delete</button></div></div>
-    ${linkedTasks(d.id)}${notesBlock('deal',d.id)}`;
+    ${intakeBlock('deal',d)}${linkedTasks(d.id)}${notesBlock('deal',d.id)}`;
   }else{
     const c=byId('clients',open.id);if(!c){p.innerHTML='<p class="mut">This client was deleted.</p>';return}
     const ob=S.tasks.filter(x=>live(x)&&x.auto==='Onboarding'&&x.link?.id===c.id),obd=ob.filter(x=>x.done).length;
@@ -321,8 +370,8 @@ function renderDrawer(){
       <div><span>One-time fee</span>${c.setup?money(c.setup):'—'}</div>
       <div style="grid-column:1/-1"><span>Services</span>${esc((c.services||[]).map(svcName).filter(Boolean).join(', ')||'—')}</div>
       <div><span>Contact</span>${esc(c.contact||'—')}</div>
-      <div><span>Phone</span>${esc(c.phone||'—')}</div>
-      <div><span>Email</span>${esc(c.email||'—')}</div>
+      <div><span>Phone</span>${telLink(c.phone)}</div>
+      <div><span>Email</span>${mailLink(c.email)}</div>
       <div><span>Website</span>${/^https:\/\//.test(c.site||'')?`<a href="${esc(c.site)}" target="_blank" rel="noopener">${esc(c.site.replace(/^https:\/\//,''))}</a>`:esc(c.site||'—')}</div>
       <div><span>Started</span>${esc(c.start?fdate(c.start):'—')}</div>
       <div><span>Contract ends</span>${esc(c.renewal?fdate(c.renewal):'—')}</div>
@@ -330,7 +379,7 @@ function renderDrawer(){
     </div>
     ${ob.length?`<div style="margin-top:14px;font-size:14px">Onboarding ${obd} of ${ob.length} done<div class="prog"><i style="width:${Math.round(obd/ob.length*100)}%"></i></div></div>`:''}
     <div class="acts"><button class="btn sm" data-act="edit" data-k="client" data-id="${esc(c.id)}">Edit</button><button class="btn sm dan" data-act="del" data-k="clients" data-id="${esc(c.id)}">Delete</button></div></div>
-    ${billing(c)}${linkedTasks(c.id)}${notesBlock('client',c.id)}`;
+    ${intakeBlock('client',c)}${billing(c)}${linkedTasks(c.id)}${notesBlock('client',c.id)}`;
   }
   if(keep&&$('nn'))$('nn').value=keep;
   if(foc)$('nn')?.focus();
@@ -348,13 +397,13 @@ function vToday(){
   const late=S.tasks.filter(x=>live(x)&&!x.done&&x.due&&x.due<t).length;
   const now=new Date(),monthStart=new Date(now.getFullYear(),now.getMonth(),1).getTime();
   const wonM=S.deals.filter(d=>d.stage==='Won'&&(d.stageAt||0)>=monthStart);
-  const stale=open_.filter(d=>daysIn(d)>=(+c.stale[d.stage]||99));
+  const stale=open_.filter(d=>quiet(d)>=(+c.stale[d.stage]||99));
   const onb=S.clients.filter(x=>x.status==='Onboarding');
   const ren=S.clients.filter(x=>x.status==='Renewal due');
   const max=Math.max(1,...OPEN.map(s=>S.deals.filter(d=>d.stage===s).reduce((a,d)=>a+(+d.value||0),0)));
   const hr=now.getHours(),greet=hr<12?'Good morning':hr<17?'Good afternoon':'Good evening';
   const att=[
-    ...stale.map(d=>`<div class="row"><span class="pill or">${daysIn(d)}d</span><div class="t"><div>${esc(d.company)}</div><small>${esc(d.stage)} · waiting on a follow-up</small></div><button class="btn sm" data-act="openlink" data-t="deal" data-id="${esc(d.id)}">Open</button></div>`),
+    ...stale.map(d=>`<div class="row"><span class="pill or">${quiet(d)}d</span><div class="t"><div>${esc(d.company)}</div><small>${esc(d.stage)} · waiting on a follow-up</small></div><button class="btn sm" data-act="openlink" data-t="deal" data-id="${esc(d.id)}">Open</button></div>`),
     ...onb.map(x=>{const ob=S.tasks.filter(k=>live(k)&&k.auto==='Onboarding'&&k.link?.id===x.id),dn=ob.filter(k=>k.done).length;return `<div class="row"><span class="pill blue">New</span><div class="t"><div>${esc(x.name)}</div><small>Onboarding ${dn} of ${ob.length} steps done</small></div><button class="btn sm" data-act="openlink" data-t="client" data-id="${esc(x.id)}">Open</button></div>`}),
     ...ren.map(x=>`<div class="row"><span class="pill gr">Renew</span><div class="t"><div>${esc(x.name)}</div><small>Renewal review due${x.renewal?` · contract ends ${esc(fdate(x.renewal))}`:''}</small></div><button class="btn sm" data-act="openlink" data-t="client" data-id="${esc(x.id)}">Open</button></div>`)
   ];
@@ -384,7 +433,7 @@ function vPipeline(){
     const v=ds.reduce((a,d)=>a+(+d.value||0),0);
     return `<section class="col" aria-label="${s}"><h3>${s}<span>${ds.length}${v?' · '+money(v):''}</span></h3>
       ${s==='New lead'?'<button class="btn sm" data-act="new" style="background:var(--card)">+ Add lead</button>':''}
-      ${ds.map(d=>{const n=daysIn(d),st=OPEN.includes(d.stage)&&n>=(+c.stale[d.stage]||99);return `<div class="deal" data-act="openlink" data-t="deal" data-id="${esc(d.id)}" tabindex="0" role="button">
+      ${ds.map(d=>{const n=daysIn(d),st=OPEN.includes(d.stage)&&quiet(d)>=(+c.stale[d.stage]||99);return `<div class="deal" data-act="openlink" data-t="deal" data-id="${esc(d.id)}" tabindex="0" role="button">
         <div class="top"><strong>${esc(d.company)}</strong>${av(d.owner)}</div>
         <div class="meta">${d.value?`<span>${money(d.value)}/mo</span>`:''}${d.contact?`<span>${esc(d.contact)}</span>`:''}${OPEN.includes(d.stage)?`<span class="pill ${st?'or':''}">${n}d in stage</span>`:''}</div>
         ${d.next&&OPEN.includes(d.stage)?`<div class="meta">Next: ${esc(d.next)}</div>`:''}
@@ -435,11 +484,11 @@ function vServices(){
 const RULES=[
   ['newLead','Call back new leads','Adding a lead gives its owner a “call back within 24 hours” task.'],
   ['proposal','Proposal follow-ups','Moving a deal to Proposal sent creates two follow-up tasks.','prop'],
-  ['autoLost','Close out stalled proposals','A deal still in Proposal sent after the days below moves to Lost, with a note saying why.','lostDays'],
-  ['stale','Nudge deals that sit too long','If a deal stays in a stage past the days below with no open task, its owner gets a follow-up task.','stale'],
-  ['onboard','Onboarding checklist on a win','Marking a deal won makes it a client and creates each service’s onboarding steps as tasks, plus a deposit invoice task for any one-time fee.'],
+  ['autoLost','Flag stalled proposals','A proposal with no contact for the days below gives its owner a task to follow up once more or mark it lost. Nothing is closed for you.','lostDays'],
+  ['stale','Nudge deals that sit too long','If nobody has contacted a deal for the days below and it has no open task, its owner gets a follow-up task. A note or a finished task counts as contact.','stale'],
+  ['onboard','Onboarding checklist on a win','Marking a deal won, or adding a client by hand, creates each service’s onboarding steps as tasks.'],
   ['autoActive','Active once onboarding is done','When every onboarding task is ticked, the client moves from Onboarding to Active.'],
-  ['invoice','Monthly invoice reminder','Before each monthly client’s invoice day, the account lead gets a “Send invoice” task. Ticking it logs the invoice as sent.','invoiceLead'],
+  ['invoice','Monthly invoice reminder','Before each monthly client’s invoice day, the account lead gets a “Send invoice” task. A one-time fee gets two tasks: half at the start, and the final half later. Ticking one logs the invoice as sent.','invoiceLead'],
   ['report','Monthly report','On the 25th, each active monthly client gets a “build report” task due the 5th.'],
   ['renew','Renewal review','On the day below after a monthly client starts, they move to Renewal due and the lead gets a review-call task. It repeats each cycle.','renew'],
   ['unpaid','Unpaid invoice alert','An invoice still unpaid after the days below creates a “pause work and call” task.','unpaidDays']
@@ -451,7 +500,7 @@ function vAuto(){
     k==='stale'?OPEN.map(s=>num('stale.'+s,s,'days')).join('')
     :k==='prop'?num('p1','First after','days')+num('p2','second after','days')
     :k==='lostDays'?num('lostDays','After','days')
-    :k==='invoiceLead'?num('invoiceLead','Remind','days ahead',0)
+    :k==='invoiceLead'?num('invoiceLead','Remind','days ahead',0)+num('finalDays','Final half due','days after start')
     :k==='renew'?num('reviewDay','Day','after start')+num('reviewEvery','then every','days')+num('termMonths','Default contract','months')
     :k==='unpaidDays'?num('unpaidDays','After','days'):''}</div>`;
   return `<div class="head"><div><h1>Automations</h1><p class="mut">These run whenever either of you opens the CRM. Nothing is sent to clients; they only create tasks and update records.</p></div></div>
@@ -490,6 +539,7 @@ document.addEventListener('click',async e=>{
     if(el.checked&&t.auto==='Invoice'&&t.link?.t==='client'){const cl=byId('clients',t.link.id);if(cl){await logInvoice(cl,t.amount??cl.mrr,t.title.replace(/^Send /,'').replace(/ to .*$/,''),t.id);say(`Invoice logged as sent. Mark it paid on ${cl.name} when the money arrives.`)}}}
   else if(act==='paid'){const i=byId('invoices',id);if(i)patch('invoices',id,{paid:!i.paid,paidAt:!i.paid?Date.now():null}).catch(()=>{})}
   else if(act==='delinv'){const i=byId('invoices',id);if(i)remove('invoices',i,'Invoice')}
+  else if(act==='intake'){const col=open&&(open.t==='deal'?'deals':'clients'),r=open&&byId(col,open.id);if(r){openForm('intake',r);form.col=col}}
   else if(act==='loginv'){const cl=open&&byId('clients',open.id);if(cl)openForm('invoice',cl)}
   else if(act==='edittask'){const t=byId('tasks',id);if(t)openForm('task',t)}
   else if(act==='deltask'){const t=byId('tasks',id);if(t)remove('tasks',t,'Task')}
@@ -512,6 +562,8 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList?.contains('deal')&&e.target===document.activeElement){e.preventDefault();openDrawer('deal',e.target.dataset.id)}if(e.key==='Escape'&&open&&!$('dlg').open)closeDrawer()});
 document.addEventListener('change',e=>{
+  // Save each consultation answer as you leave its box, so a dropped call or closed page loses nothing.
+  if(form?.kind==='intake'&&e.target.id?.startsWith('f_q_'))patch(form.col,form.id,{[e.target.id.slice(2)]:e.target.value.trim()}).catch(()=>{});
   const el=e.target,act=el.dataset?.act;if(!act)return;
   if(act==='import'){const f=el.files[0];if(f)window.backend.importBackup(f).then(n=>say(`Loaded ${n} records`)).catch(e=>say('Couldn’t load that file. '+e.message));el.value='';return}
   if(act==='stage'){const d=byId('deals',el.dataset.id);if(d)setStage(d,el.value)}
