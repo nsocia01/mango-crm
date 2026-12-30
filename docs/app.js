@@ -188,7 +188,16 @@ async function winDeal(d,v){
   say(`${d.company} is now a client${n?` with ${n} onboarding tasks`:''}`);
   location.hash='clients';openDrawer('client',cid);
 }
+// Every delete button goes through here. Resolves true only if they press the red button.
+function askDelete(label,name){
+  const d=$('ask');if(d.open)return Promise.resolve(false);
+  $('asktitle').textContent=`Delete this ${label.toLowerCase()}?`;$('askname').textContent=name;
+  d.returnValue='';d.showModal();$('askno').focus();
+  return new Promise(done=>d.addEventListener('close',()=>done(d.returnValue==='yes'),{once:true}));
+}
 async function remove(c,r,label){
+  if(!await askDelete(label,r.company||r.title||(c==='invoices'?[r.label,r.name].filter(Boolean).join(', '):r.name)||'No name'))return;
+  r=byId(c,r.id);if(!r)return; // the other person may have changed or deleted it meanwhile
   const copy={...r};delete copy.id;
   if(c==='tasks'&&r.auto){await patch('tasks',r.id,{dismissed:true});say('Task removed',()=>patch('tasks',r.id,{dismissed:false}));return}
   await del(c,r.id);
@@ -610,7 +619,7 @@ document.addEventListener('click',async e=>{
   }
   else if(act==='addnote'){const v=$('nn').value.trim();if(!v||!open)return;$('nn').value='';await log(open.t,open.id,v,false)}
 });
-document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList?.contains('deal')&&e.target===document.activeElement){e.preventDefault();openDrawer('deal',e.target.dataset.id)}if(e.key==='Escape'&&open&&!$('dlg').open)closeDrawer()});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList?.contains('deal')&&e.target===document.activeElement){e.preventDefault();openDrawer('deal',e.target.dataset.id)}if(e.key==='Escape'&&open&&!$('dlg').open&&!$('ask').open)closeDrawer()});
 document.addEventListener('change',e=>{
   // Save each consultation answer as you leave its box, so a dropped call or closed page loses nothing.
   if(form?.kind==='intake'&&e.target.id?.startsWith('f_q_'))patch(form.col,form.id,{[e.target.id.slice(2)]:e.target.value.trim()}).catch(()=>{});
