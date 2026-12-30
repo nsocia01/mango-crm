@@ -1,0 +1,7 @@
+{
+  "dir": "docs",
+  "pages": ["/"],
+  "maxDataRequestsOnLoad": 3,
+  "maxPageKB": 260,
+  "maxImageKB": 200
+}
