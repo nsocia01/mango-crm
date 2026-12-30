@@ -21,25 +21,38 @@
   const emit = c => { for (const f of subs.get(c) || []) f(); };
   const check = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
-  async function load(c) {
-    const all = new Map();
-    for (let from = 0; ; from += 1000) {
-      const page = check(await sb.from(TABLE).select('id,data').eq('col', c).order('id').range(from, from + 999));
-      for (const r of page) all.set(r.id, r.data);
-      if (page.length < 1000) break;
+  // Same contents, whatever order the fields come back in. Used to skip redraws when nothing changed.
+  const canon = v => v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(canon) + ']' : '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])) + '}') : JSON.stringify(v);
+  const same = (x, y) => x.size === y.size && [...x].every(([id, d]) => y.has(id) && canon(d) === canon(y.get(id)));
+  const loaded = new Set();
+  let pending = 0, writes = 0, missed = false, loading = null;
+
+  // Everything comes in one request, and only the parts that changed are announced.
+  async function fetchAll() {
+    for (;;) {
+      const at = writes, all = new Map([...subs.keys()].map(c => [c, new Map()]));
+      for (let from = 0; ; from += 1000) {
+        const page = check(await sb.from(TABLE).select('col,id,data').order('col').order('id').range(from, from + 999));
+        for (const r of page) all.get(r.col)?.set(r.id, r.data);
+        if (page.length < 1000) break;
+      }
+      if (pending || at !== writes) { await new Promise(r => setTimeout(r, 300)); continue; } // something was saved meanwhile: ask again
+      for (const [c, m] of all) { const was = cache.get(c), first = !loaded.has(c); loaded.add(c); cache.set(c, m); if (first || !same(was || new Map(), m)) emit(c); }
+      return;
     }
-    cache.set(c, all); emit(c);
   }
-  const refresh = () => Promise.all([...subs.keys()].map(c => load(c).catch(() => {})));
+  const loadAll = () => loading ??= new Promise(r => setTimeout(r, 0)).then(fetchAll).finally(() => { loading = null; });
+  const refresh = () => loadAll().catch(() => {});
   // Show a change at once; if saving it fails, go back to what the server has.
   async function write(c, change, save) {
-    change(rows(c)); emit(c);
-    try { return await save(); } catch (e) { load(c).catch(() => {}); throw e; }
+    change(rows(c)); emit(c); pending++; writes++;
+    try { return await save(); } catch (e) { missed = true; throw e; }
+    finally { if (!--pending && missed) { missed = false; refresh(); } }
   }
   function watch(c, cb, onErr) {
     if (!subs.has(c)) subs.set(c, new Set());
     subs.get(c).add(cb);
-    load(c).catch(e => onErr?.(e));
+    loadAll().catch(e => onErr?.(e));
     return () => subs.get(c).delete(cb);
   }
   const split = p => { const i = p.indexOf('/'); return [p.slice(0, i), p.slice(i + 1)]; };
@@ -119,7 +132,11 @@
     const s = document.createElement('script'); s.src = 'app.js'; document.body.append(s);
     sb.channel('crm').on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, p => {
       const r = p.eventType === 'DELETE' ? p.old : p.new; if (!subs.has(r.col)) return;
-      if (p.eventType === 'DELETE') rows(r.col).delete(r.id); else rows(r.col).set(r.id, r.data);
+      if (pending) { missed = true; return; } // our own save is on its way; catch up right after it
+      const m = rows(r.col);
+      if (p.eventType === 'DELETE') { if (!m.delete(r.id)) return; }
+      else if (m.has(r.id) && canon(m.get(r.id)) === canon(r.data)) return; // usually our own change coming back
+      else m.set(r.id, r.data);
       emit(r.col);
     }).subscribe();
     // Phones drop the live connection in the background, so catch up on return.

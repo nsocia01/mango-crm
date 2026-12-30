@@ -511,11 +511,15 @@ function vAuto(){
 }
 const VIEWS={today:vToday,pipeline:vPipeline,clients:vClients,tasks:vTasks,services:vServices,automations:vAuto};
 
+// Several changes arriving together are drawn once.
+function renderSoon(){clearTimeout(renderSoon.t);renderSoon.t=setTimeout(render,0)}
 function render(){
+  clearTimeout(renderSoon.t);const side=document.querySelector('.board')?.scrollLeft;
   const a=document.activeElement,fid=a&&a.id&&a.closest('#app')?a.id:null,val=fid?a.value:null,sel=fid&&a.selectionStart!=null?[a.selectionStart,a.selectionEnd]:null;
   for(const x of document.querySelectorAll('#nav a'))x.setAttribute('aria-current',x.getAttribute('href')==='#'+view?'page':'false');
   if(!booted)return;
   $('app').innerHTML=VIEWS[view]();
+  if(side){const b=document.querySelector('.board');if(b)b.scrollLeft=side}
   if(fid&&$(fid)){const e=$(fid);e.value=val;e.focus();if(sel)try{e.setSelectionRange(...sel)}catch(_){}}
   renderDrawer();
 }
@@ -604,12 +608,12 @@ async function boot(){
   for(const c of ['deals','clients','tasks','services','notes','invoices'])db.collection(c).onSnapshot(s=>{
     S[c]=s.docs.map(d=>({...d.data(),id:d.id}));
     if(!s.metadata?.fromCache)fresh[c]=true;else if(!(c in fresh))fresh[c]=false;
-    check();if(booted)render();
+    check();if(booted)renderSoon();
   },err=>{showMsg('<div class="note">Couldn’t load some data. Reload to try again.</div>')});
   db.doc('config/settings').onSnapshot(s=>{
     S.settings=s.exists?s.data():null;
     if(!s.metadata?.fromCache)fresh.settings=true;else if(!('settings' in fresh))fresh.settings=false;
-    check();if(booted)render();
+    check();if(booted)renderSoon();
   },()=>{fresh.settings=true;check()});
 }
 
