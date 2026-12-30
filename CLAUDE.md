@@ -13,6 +13,7 @@ This repository is public: no client data, backups, passwords or secret keys, ev
 - No new libraries or fonts without a strong reason.
 
 ## Before pushing
+If anything in `docs/*.js` changed, raise every `?v=` number in `docs/index.html` together. Otherwise browsers can mix the new page with old saved code.
 Run `node speed/check.mjs` (needs Playwright). GitHub runs it on every push too.
 If it fails, fix the page. Don't raise a limit in `speed/budget.json` without asking Nathan.
 After adding a screen or button people use a lot, add it to `actions` in `speed/setup.mjs`.

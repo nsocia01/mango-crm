@@ -1,5 +1,6 @@
 // Login, plus the small database interface that app.js uses, backed by Supabase.
 (() => {
+  const version = new URL(document.currentScript.src).search; // the ?v= number set in index.html
   const $ = id => document.getElementById(id);
   const gate = $('gate'), shell = $('shell');
   const { url, key } = window.CRM_CONFIG || {};
@@ -130,7 +131,7 @@
     if (started) return; started = true;
     try { localStorage.setItem('crm-me', data.name); } catch (_) {}
     gate.hidden = true; shell.hidden = false; $('who').textContent = data.name;
-    const s = document.createElement('script'); s.src = 'app.js'; document.body.append(s);
+    const s = document.createElement('script'); s.src = 'app.js' + version; document.body.append(s);
     sb.channel('crm').on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, p => {
       const r = p.eventType === 'DELETE' ? p.old : p.new; if (!subs.has(r.col)) return;
       if (pending) { missed = true; return; } // our own save is on its way; catch up right after it
