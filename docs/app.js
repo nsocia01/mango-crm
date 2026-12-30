@@ -6,9 +6,12 @@ const STYPES=['Monthly','One-time','Free'];
 const SOURCES=['Referral','Facebook','Google','Cold outreach','Walk-in','Networking','Website','Other'];
 const CSTAT=['Onboarding','Active','Renewal due','Paused','Ended'];
 const ACT=['Onboarding','Active','Renewal due'];
+const SSTAT=['Active','Proposed'];
+const CYCLES=['Monthly','Yearly'];
+const PAYERS=['Not set','Nathan','Tanner','Business'];
 const DEF={stale:{'New lead':1,'Checkup booked':3,'Proposal sent':5},on:{newLead:true,stale:true,proposal:true,autoLost:true,onboard:true,autoActive:true,invoice:true,report:true,renew:true,unpaid:true},p1:3,p2:7,lostDays:14,reviewDay:75,reviewEvery:90,unpaidDays:15,termMonths:3,invoiceLead:2,finalDays:21};
 
-const S={deals:[],clients:[],tasks:[],services:[],notes:[],invoices:[],settings:null};
+const S={deals:[],clients:[],tasks:[],services:[],notes:[],invoices:[],subscriptions:[],settings:null};
 const fresh={};
 let db=null,canWrite=true,view='today',q='',tf='mine',open=null,form=null,booted=false;
 let me='';try{me=localStorage.getItem('crm-me')||''}catch(e){}
@@ -24,6 +27,7 @@ const addDays=(s,n)=>{const d=parse(s);d.setDate(d.getDate()+n);return ymd(d)};
 const addMonths=(s,n)=>{const d=parse(s),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);d.setDate(Math.min(day,new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));return ymd(d)};
 const diff=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
 const money=n=>'$'+Math.round(+n||0).toLocaleString('en-US');
+const cents=n=>'$'+(+n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fdate=s=>{if(!s)return '';const d=parse(s),t=today(),k=diff(t,s);if(k===0)return 'Today';if(k===1)return 'Tomorrow';if(k===-1)return 'Yesterday';return d.toLocaleDateString('en-US',{month:'short',day:'numeric',...(d.getFullYear()!==new Date().getFullYear()?{year:'numeric'}:{})})};
 const ftime=ms=>new Date(ms).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const daysIn=d=>Math.max(0,Math.floor((Date.now()-(d.stageAt||d.created||Date.now()))/864e5));
@@ -40,6 +44,10 @@ const mailLink=v=>v?(/^[^\s@]+@[^\s@]+$/.test(v)?`<a href="mailto:${encodeURICom
 const svcName=id=>byId('services',id)?.name||'';
 const match=(...f)=>!q||f.join(' ').toLowerCase().includes(q);
 const live=t=>!t.dismissed;
+// Yearly plans count as one twelfth a month. The next date moves forward by itself once it passes.
+const perMonth=s=>(+s.cost||0)/(s.cycle==='Yearly'?12:1);
+const subSum=st=>S.subscriptions.filter(s=>!st||s.status===st).reduce((a,s)=>a+perMonth(s),0);
+const renews=s=>{if(!s.renews)return '';const step=s.cycle==='Yearly'?12:1,t=today();let d=s.renews;for(let i=1;d<t&&i<600;i++)d=addMonths(s.renews,i*step);return d};
 const mrr=()=>S.clients.filter(c=>ACT.includes(c.status)).reduce((a,c)=>a+(+c.mrr||0),0);
 
 /* ---------- writes ---------- */
@@ -63,7 +71,7 @@ let autoBusy=false,autoLast=0;
 function scheduleAuto(){clearTimeout(scheduleAuto.t);scheduleAuto.t=setTimeout(runAuto,1500)}
 async function runAuto(){
   if(!db||!canWrite||autoBusy)return;
-  if(!['deals','clients','tasks','services','notes','invoices','settings'].every(k=>fresh[k]))return;
+  if(!['deals','clients','tasks','services','notes','invoices','subscriptions','settings'].every(k=>fresh[k]))return;
   if(Date.now()-autoLast<20000){scheduleAuto();return}
   autoBusy=true;autoLast=Date.now();let made=0;
   try{
@@ -220,6 +228,7 @@ const FORMS={
   task:{title:r=>r?'Edit task':'New task',f:[['title','Task','text',1],['pair',[['owner','Owner','person'],['due','Due','date']]],['link','Linked to','link'],['notes','Notes and links','textarea']]},
   intake:{title:r=>`Consultation with ${r.company||r.name}`,f:INTAKE.map(([k,q])=>[k,q,'textarea']),ok:'Done'},
   service:{title:r=>r?'Edit service':'New service',f:[['name','Service name','text',1],['pair',[['type','Billing','select',STYPES],['price','Price','text']]],['desc','What’s included','textarea'],['steps','Onboarding steps','textarea','One step per line, like “Day 3: Kickoff call (Tanner)”. Leave off the name to give it to the account lead.']]},
+  subscription:{title:r=>r?'Edit subscription':'New subscription',f:[['name','Name','text',1],['pair',[['status','Status','select',SSTAT],['paidBy','Paid by','select',PAYERS]]],['pair',[['cost','Cost ($)','number'],['cycle','Billed','select',CYCLES]]],['login','Login it’s under','text','The email or username only. Never write a password here.'],['pair',[['site','Website','url'],['renews','Next payment date','date']]]]},
   invoice:{title:r=>`Log an invoice for ${r.name}`,f:[['label','What it’s for','text',1],['pair',[['amount','Amount ($)','number'],['sent','Date sent','date']]]],ok:'Log invoice'},
   won:{title:r=>`Mark ${r.company} as won`,f:[['services','Services sold','services'],['pair',[['mrr','Monthly ($)','number'],['setup','One-time fee ($)','number']]],['pair',[['start','Start date','date'],['billDay','Invoice day (1–28)','number']]],['term','Contract length in months','number']],ok:'Mark won'}
 };
@@ -264,6 +273,7 @@ function openForm(kind,rec,vals){
     if(kind==='invoice'){const m=new Date().toLocaleDateString('en-US',{month:'long'});v={label:`${m} service`,amount:rec.mrr||'',sent:today()}}
     else if(kind==='won'){const c=cfg();v={services:rec.service?[rec.service]:[],mrr:rec.value||'',setup:rec.setup||'',start:today(),billDay:1,term:c.termMonths}}
     else if(kind==='service')v=rec?{...rec,steps:stepsText(rec.steps)}:{type:'Monthly',steps:'Day 0: Send welcome email and agreement\nDay 0: Send first invoice and collect payment\nDay 1: Kickoff call\nDay 2: Collect logins and brand files'};
+    else if(kind==='subscription')v=rec||{status:'Active',cycle:'Monthly',paidBy:'Not set'};
     else v=rec||{owner:me,status:'Onboarding',start:today(),billDay:1,type:'Monthly',due:kind==='task'?today():'',link:open&&kind==='task'?{t:open.t,id:open.id}:null};
   }
   setVals(kind,v);
@@ -302,6 +312,13 @@ async function submitForm(){
     closeForm();
     if(id)await patch('tasks',id,data);else await put('tasks',uid(),{...data,done:false,created:now,by:me});
     return;
+  }
+  if(kind==='subscription'){
+    if(!v.name)return;
+    v.cost=+v.cost||0;const sid=id||uid(),was=id&&byId('subscriptions',id)?.status;closeForm();
+    if(id){await patch('subscriptions',id,v);if(was!==v.status)log('subscription',id,`Moved to ${v.status}`,true)}
+    else await put('subscriptions',sid,{...v,created:now,by:me});
+    say(id?'Saved':`${v.name} added`);return;
   }
   if(kind==='service'){
     if(!v.name)return;
@@ -359,6 +376,20 @@ function renderDrawer(){
     </div>
     <div class="acts">${d.stage!=='Won'?`<button class="btn pri sm" data-act="won" data-id="${esc(d.id)}">Mark won</button>`:d.clientId?`<button class="btn sm" data-act="openlink" data-t="client" data-id="${esc(d.clientId)}">Open client</button>`:''}${d.stage!=='Lost'?`<button class="btn sm" data-act="lost" data-id="${esc(d.id)}">Mark lost</button>`:''}<button class="btn sm" data-act="edit" data-k="deal" data-id="${esc(d.id)}">Edit</button><button class="btn sm dan" data-act="del" data-k="deals" data-id="${esc(d.id)}">Delete</button></div></div>
     ${intakeBlock('deal',d)}${linkedTasks(d.id)}${notesBlock('deal',d.id)}`;
+  }else if(open.t==='subscription'){
+    const s=byId('subscriptions',open.id);if(!s){p.innerHTML='<p class="mut">This subscription was deleted.</p>';return}
+    const nx=renews(s);
+    p.innerHTML=`<div class="dhead"><div><p class="mut" style="font-size:14px">Subscription</p><h2>${esc(s.name)}</h2></div><button class="x" data-act="close" aria-label="Close">×</button></div>
+    <div class="card"><div class="facts">
+      <div><span>Status</span><span class="pill ${s.status==='Active'?'gr':'or'}" style="display:inline-flex">${esc(s.status)}</span></div>
+      <div><span>Cost</span>${cents(s.cost)} ${s.cycle==='Yearly'?`a year (${cents(perMonth(s))} a month)`:'a month'}</div>
+      <div><span>Login</span>${esc(s.login||'—')}</div>
+      <div><span>Paid by</span>${esc(s.paidBy||'Not set')}</div>
+      <div><span>Next payment</span>${esc(nx?fdate(nx):'—')}</div>
+      <div><span>Website</span>${/^https:\/\//.test(s.site||'')?`<a href="${esc(s.site)}" target="_blank" rel="noopener">${esc(s.site.replace(/^https:\/\//,''))}</a>`:esc(s.site||'—')}</div>
+    </div>
+    <div class="acts">${s.status==='Proposed'?`<button class="btn pri sm" data-act="substat" data-v="Active" data-id="${esc(s.id)}">Make active</button>`:`<button class="btn sm" data-act="substat" data-v="Proposed" data-id="${esc(s.id)}">Move to proposed</button>`}<button class="btn sm" data-act="edit" data-k="subscription" data-id="${esc(s.id)}">Edit</button><button class="btn sm dan" data-act="del" data-k="subscriptions" data-id="${esc(s.id)}">Delete</button></div></div>
+    ${notesBlock('subscription',s.id)}`;
   }else{
     const c=byId('clients',open.id);if(!c){p.innerHTML='<p class="mut">This client was deleted.</p>';return}
     const ob=S.tasks.filter(x=>live(x)&&x.auto==='Onboarding'&&x.link?.id===c.id),obd=ob.filter(x=>x.done).length;
@@ -481,6 +512,19 @@ function vServices(){
     <div class="acts" style="margin:0"><button class="btn sm" data-act="edit" data-k="service" data-id="${esc(s.id)}">Edit</button><button class="btn sm dan" data-act="del" data-k="services" data-id="${esc(s.id)}">Delete</button></div></div>`).join('')}
   </div>${ss.length?'':'<div class="card empty"><b>No services yet</b>Add the packages you sell so you can attach them to deals and clients.</div>'}`;
 }
+function vSubs(){
+  const cur=subSum('Active'),pro=subSum('Proposed'),n=st=>S.subscriptions.filter(s=>s.status===st).length;
+  const stat=(l,v,x)=>`<div class="card stat"><span>${l}</span><b>${cents(v)}</b><span>a month · ${cents(v*12)} a year${x?` · ${x}`:''}</span></div>`;
+  const lastNote=id=>S.notes.filter(k=>k.t==='subscription'&&k.rid===id&&!k.sys).sort((a,b)=>b.at-a.at)[0]?.text||'';
+  const list=(st,none)=>{
+    const ss=S.subscriptions.filter(s=>s.status===st&&match(s.name,s.login,s.paidBy,lastNote(s.id))).sort((a,b)=>perMonth(b)-perMonth(a)||String(a.name).localeCompare(String(b.name)));
+    return `<div class="card" style="margin-top:16px"><h2 style="margin-bottom:6px">${st}</h2>${ss.length?`<table class="stack subs"><thead><tr><th>Name</th><th>Login</th><th>Paid by</th><th>Next payment</th><th>Latest note</th><th class="num">Cost</th><th class="num">Per month</th></tr></thead><tbody>
+    ${ss.map(s=>{const nx=renews(s),nt=lastNote(s.id);return `<tr data-act="openlink" data-t="subscription" data-id="${esc(s.id)}"><td><button class="link nm">${esc(s.name)}</button></td><td>${esc(s.login||'—')}</td><td>${esc(s.paidBy||'Not set')}</td><td>${esc(nx?fdate(nx):'—')}</td><td class="mut">${esc(nt.length>90?nt.slice(0,88)+'…':nt||'—')}</td><td class="num">${cents(s.cost)}/${s.cycle==='Yearly'?'yr':'mo'}</td><td class="num"><b>${cents(perMonth(s))}</b></td></tr>`}).join('')}
+    </tbody></table>`:`<div class="empty">${q?'Nothing here matches your search.':none}</div>`}</div>`};
+  return `<div class="head"><div><h1>Subscriptions</h1><p class="mut">What you pay for now, and what you’re thinking about. Tap one to add notes.</p></div><button class="btn pri" data-act="newsub">Add subscription</button></div>
+  <div class="grid stats">${stat('Current cost',cur,`${n('Active')} active`)}${stat('Proposed cost',pro,`${n('Proposed')} proposed`)}${stat('Total if you add them all',cur+pro)}</div>
+  ${list('Active','<b>No active subscriptions yet</b>Add the tools you already pay for.')}${list('Proposed','<b>Nothing proposed</b>Add a tool you’re considering to see what it would do to your total.')}`;
+}
 const RULES=[
   ['newLead','Call back new leads','Adding a lead gives its owner a “call back within 24 hours” task.'],
   ['proposal','Proposal follow-ups','Moving a deal to Proposal sent creates two follow-up tasks.','prop'],
@@ -509,7 +553,7 @@ function vAuto(){
   <div class="card" style="margin-top:16px" id="backup"><h2>Backup</h2><p class="mut" style="font-size:15px;margin:4px 0 12px">Download your records any time. The spreadsheets open in Excel or Google Sheets.</p>
   <div class="acts" style="margin:0"><button class="btn sm" data-act="export" data-v="deals">Deals spreadsheet</button><button class="btn sm" data-act="export" data-v="clients">Clients spreadsheet</button><button class="btn sm" data-act="export" data-v="json">Full backup</button><label class="btn sm" style="cursor:pointer">Load a backup<input type="file" accept=".json,application/json" data-act="import" hidden></label></div></div>`;
 }
-const VIEWS={today:vToday,pipeline:vPipeline,clients:vClients,tasks:vTasks,services:vServices,automations:vAuto};
+const VIEWS={today:vToday,pipeline:vPipeline,clients:vClients,tasks:vTasks,services:vServices,subscriptions:vSubs,automations:vAuto};
 
 // Several changes arriving together are drawn once.
 function renderSoon(){clearTimeout(renderSoon.t);renderSoon.t=setTimeout(render,0)}
@@ -530,9 +574,11 @@ document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-act]');if(!el)return;
   const act=el.dataset.act,id=el.dataset.id;
   if(el.tagName==='SELECT'||el.tagName==='INPUT'&&act!=='tick'&&act!=='paid')return;
-  if(act==='new'){openForm(view==='clients'?'client':view==='tasks'?'task':view==='services'?'service':'deal');}
+  if(act==='new'){openForm(view==='clients'?'client':view==='tasks'?'task':view==='services'?'service':view==='subscriptions'?'subscription':'deal');}
   else if(act==='newclient')openForm('client');
   else if(act==='newsvc')openForm('service');
+  else if(act==='newsub')openForm('subscription');
+  else if(act==='substat'){const v=el.dataset.v;patch('subscriptions',id,{status:v}).then(()=>log('subscription',id,`Moved to ${v}`,true)).catch(()=>{})}
   else if(act==='newtask')openForm('task',null,{owner:me,due:today(),link:open?{t:open.t,id:open.id}:null});
   else if(act==='cancel')closeForm();
   else if(act==='close')closeDrawer();
@@ -548,7 +594,7 @@ document.addEventListener('click',async e=>{
   else if(act==='edittask'){const t=byId('tasks',id);if(t)openForm('task',t)}
   else if(act==='deltask'){const t=byId('tasks',id);if(t)remove('tasks',t,'Task')}
   else if(act==='edit'){const k=el.dataset.k,r=byId(k+'s',id);if(r)openForm(k,r)}
-  else if(act==='del'){const k=el.dataset.k,r=byId(k,id);if(r)remove(k,r,k==='deals'?'Deal':k==='clients'?'Client':'Service')}
+  else if(act==='del'){const k=el.dataset.k,r=byId(k,id);if(r)remove(k,r,k==='deals'?'Deal':k==='clients'?'Client':k==='subscriptions'?'Subscription':'Service')}
   else if(act==='won'){const d=byId('deals',id);if(d)openForm('won',d)}
   else if(act==='lost'){const d=byId('deals',id);if(d)setStage(d,'Lost')}
   else if(act==='export'){
@@ -559,7 +605,7 @@ document.addEventListener('click',async e=>{
     let filename,data;
     if(v==='deals'){filename=`deals-${d}.csv`;data=csv(S.deals,[['Business',r=>r.company],['Contact',r=>r.contact],['Email',r=>r.email],['Phone',r=>r.phone],['Stage',r=>r.stage],['Monthly value',r=>r.value],['One-time fee',r=>r.setup],['Owner',r=>r.owner],['Interested in',r=>svcName(r.service)],['Source',r=>r.source],['Next step',r=>r.next],['Days in stage',r=>daysIn(r)]])}
     else if(v==='clients'){filename=`clients-${d}.csv`;data=csv(S.clients,[['Business',r=>r.name],['Contact',r=>r.contact],['Email',r=>r.email],['Phone',r=>r.phone],['Status',r=>r.status],['Services',r=>(r.services||[]).map(svcName).join('; ')],['Monthly',r=>r.mrr],['One-time fee',r=>r.setup],['Account lead',r=>r.owner],['Start',r=>r.start],['Contract ends',r=>r.renewal],['Invoice day',r=>r.billDay],['Unpaid',r=>S.invoices.filter(i=>i.cid===r.id&&!i.paid).reduce((a,i)=>a+(+i.amount||0),0)]])}
-    else{filename=`agency-crm-backup-${d}.json`;data=JSON.stringify({exported:new Date().toISOString(),deals:S.deals,clients:S.clients,tasks:S.tasks,services:S.services,invoices:S.invoices,notes:S.notes,settings:S.settings},null,2)}
+    else{filename=`agency-crm-backup-${d}.json`;data=JSON.stringify({exported:new Date().toISOString(),deals:S.deals,clients:S.clients,tasks:S.tasks,services:S.services,invoices:S.invoices,subscriptions:S.subscriptions,notes:S.notes,settings:S.settings},null,2)}
     try{await dl.save({filename,data});}catch(e){say('The download didn’t go through.')}
   }
   else if(act==='addnote'){const v=$('nn').value.trim();if(!v||!open)return;$('nn').value='';await log(open.t,open.id,v,false)}
@@ -595,7 +641,7 @@ addEventListener('hashchange',route);
 /* ---------- data ---------- */
 function showMsg(h){$('msg').innerHTML=h}
 function check(){
-  if(!booted&&['deals','clients','tasks','services','notes','invoices','settings'].every(k=>k in fresh)){booted=true;clearTimeout(check.t);showMsg('');render();restore()}
+  if(!booted&&['deals','clients','tasks','services','notes','invoices','subscriptions','settings'].every(k=>k in fresh)){booted=true;clearTimeout(check.t);showMsg('');render();restore()}
   if(booted)scheduleAuto();
 }
 async function boot(){
@@ -605,7 +651,7 @@ async function boot(){
   db=await window.backend.use('db');
   if(!db){clearTimeout(check.t);$('app').innerHTML='<div class="card empty"><b>Sign in to use the CRM</b>Reload the page and sign in.</div>';return}
   window.backend.use('user').then(async u=>{if(!u)return;const c=await u.can?.('data.write');if(c===false){canWrite=false;showMsg('<div class="note">You can look but not edit.</div>')}}).catch(()=>{});
-  for(const c of ['deals','clients','tasks','services','notes','invoices'])db.collection(c).onSnapshot(s=>{
+  for(const c of ['deals','clients','tasks','services','notes','invoices','subscriptions'])db.collection(c).onSnapshot(s=>{
     S[c]=s.docs.map(d=>({...d.data(),id:d.id}));
     if(!s.metadata?.fromCache)fresh[c]=true;else if(!(c in fresh))fresh[c]=false;
     check();if(booted)renderSoon();
@@ -620,7 +666,7 @@ async function boot(){
 /* ---------- keep work across a page update ---------- */
 let pending=null;
 function restore(){if(!pending)return;const p=pending;pending=null;
-  if(p.open&&byId(p.open.t==='deal'?'deals':'clients',p.open.id))openDrawer(p.open.t,p.open.id);
+  if(p.open&&byId(p.open.t+'s',p.open.id))openDrawer(p.open.t,p.open.id);
   if(p.form){const r=p.form.id?byId(p.form.kind==='won'?'deals':p.form.kind==='invoice'?'clients':p.form.kind+'s',p.form.id):null;if(!p.form.id||r)openForm(p.form.kind,r,p.form.vals)}
   if(p.note&&$('nn'))$('nn').value=p.note;
 }

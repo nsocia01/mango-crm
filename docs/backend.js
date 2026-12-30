@@ -77,10 +77,11 @@
     a.href = u; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000);
   } };
 
-  const COLS = ['deals', 'clients', 'tasks', 'services', 'invoices', 'notes'];
+  const COLS = ['deals', 'clients', 'tasks', 'services', 'invoices', 'notes', 'subscriptions'];
   // Load a "Full backup" file. Records with the same id are replaced; nothing is deleted.
   async function importBackup(file) {
     const b = JSON.parse(await file.text());
+    b.subscriptions ??= []; // backups made before the Subscriptions tab don't have this list
     if (!COLS.every(c => Array.isArray(b[c]))) throw new Error('That isn’t a CRM backup file.');
     const out = [];
     for (const c of COLS) for (const { id, ...data } of b[c]) { if (!id) throw new Error('A record in that file has no id.'); out.push({ col: c, id: String(id), data }); }

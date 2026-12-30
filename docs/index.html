@@ -107,6 +107,8 @@ table{width:100%;border-collapse:collapse;font-size:15px}
 th{text-align:left;font-size:13px;color:var(--mut);font-weight:500;padding:8px 10px}
 td{padding:12px 10px;border-top:1px solid var(--line);vertical-align:middle}
 tbody tr{cursor:pointer}tbody tr:hover td{background:color-mix(in srgb,var(--fill) 50%,transparent)}
+.subs td{overflow-wrap:break-word}.subs td:nth-child(2){overflow-wrap:anywhere}.subs .nm{font-size:15px;font-weight:600;color:var(--ink);overflow-wrap:anywhere}.subs .num,.subs td:nth-child(4){white-space:nowrap}
+@media(min-width:900px){.subs{table-layout:fixed}.subs th:nth-child(1){width:19%}.subs th:nth-child(2){width:20%}.subs th:nth-child(3){width:9%}.subs th:nth-child(4){width:12%}.subs th:nth-child(6),.subs th:nth-child(7){width:10%}}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 tfoot td{font-weight:600}
 
@@ -198,7 +200,7 @@ h1,h2,.brand{font-family:Montserrat,Inter,Arial,sans-serif;font-weight:700}
   <div class="bar">
     <span class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset=".28" stop-color="#FFD600"/><stop offset="1" stop-color="#FF6A00"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="#0A0A0A"/><g fill="url(#mg)" transform="translate(125 88) scale(.66329) translate(-350 -109)"><path d="M718 245H565C484 245 424 290 398 366L366 485C344 560 385 581 443 571C610 558 718 439 718 280Z"/><path d="M535 229C555 166 615 113 682 118C699 120 720 119 734 118C710 176 667 225 592 225C569 225 550 225 535 229Z"/></g></svg>Mango Marketing CRM</span>
     <nav class="scroll" id="nav" aria-label="Sections">
-      <a href="#today">Today</a><a href="#pipeline">Pipeline</a><a href="#clients">Clients</a><a href="#tasks">Tasks</a><a href="#services">Services</a><a href="#automations">Automations</a>
+      <a href="#today">Today</a><a href="#pipeline">Pipeline</a><a href="#clients">Clients</a><a href="#tasks">Tasks</a><a href="#services">Services</a><a href="#subscriptions">Subscriptions</a><a href="#automations">Automations</a>
     </nav>
     <div class="tools">
       <input id="q" type="search" placeholder="Search" aria-label="Search">

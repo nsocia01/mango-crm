@@ -7,7 +7,7 @@ create table if not exists public.crm_members (
 );
 
 create table if not exists public.crm_docs (
-  col        text not null check (col in ('deals','clients','tasks','services','notes','invoices','config')),
+  col        text not null check (col in ('deals','clients','tasks','services','notes','invoices','subscriptions','config')),
   id         text not null check (length(id) between 1 and 200),
   data       jsonb not null check (jsonb_typeof(data) = 'object'),
   updated_at timestamptz not null default now(),

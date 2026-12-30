@@ -3,6 +3,7 @@ const now = Date.now(), day = new Date().toLocaleDateString("en-CA");
 const docs = [
   ...Array.from({ length: 40 }, (_, i) => ({ col: "tasks", id: `t${i}`, data: { title: `Sample task ${i}`, owner: "Nathan", due: day, done: false, link: null, created: now } })),
   ...Array.from({ length: 15 }, (_, i) => ({ col: "deals", id: `d${i}`, data: { company: `Sample deal ${i}`, stage: "New lead", stageAt: now, created: now, owner: "Tanner" } })),
+  ...Array.from({ length: 12 }, (_, i) => ({ col: "subscriptions", id: `s${i}`, data: { name: `Sample tool ${i}`, status: i % 2 ? "Proposed" : "Active", cost: 10 + i, cycle: i % 3 ? "Monthly" : "Yearly", login: "sample@example.com", created: now } })),
 ];
 const user = { id: "00000000-0000-0000-0000-000000000001", email: "sample@example.com", aud: "authenticated", app_metadata: {}, user_metadata: {} };
 const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -26,4 +27,5 @@ export async function ready(page) {
 export const actions = [
   { name: "ticking a task", run: (page) => page.locator(".chk").first().click(), maxRedraws: 1, maxRequests: 1 },
   { name: "changing tabs", run: (page) => page.evaluate(() => { location.hash = "pipeline"; }), maxRedraws: 1, maxRequests: 0 },
+  { name: "opening subscriptions", run: (page) => page.evaluate(() => { location.hash = "subscriptions"; }), maxRedraws: 1, maxRequests: 0 },
 ];
