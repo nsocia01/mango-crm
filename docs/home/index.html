@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mango Marketing CRM home</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-48.png" sizes="48x48">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f5f2,#0a0a0a);--ink:light-dark(#0a0a0a,#fff);--edge:light-dark(#000,#38383a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{min-height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Inter,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1240px;margin:0 auto;padding:clamp(20px,4vw,48px) max(16px,4vw) 56px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:clamp(20px,3vw,36px)}
+header svg{width:48px;height:48px;flex:none}
+h1{margin:0;font:700 clamp(28px,4.6vw,44px)/1.05 Montserrat,Arial,sans-serif;letter-spacing:-.02em}
+#list{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+#list a{display:flex;flex-direction:column;min-height:clamp(270px,52vh,480px);padding:clamp(22px,3vw,36px);border-radius:24px;background:#0a0a0a;color:#fff;text-decoration:none;border:1px solid var(--edge)}
+#list a.mango{background:linear-gradient(135deg,#ffd600 28%,#ff6a00) border-box;color:#0a0a0a;border-color:transparent}
+#list a:focus-visible{outline:4px solid var(--ink);outline-offset:4px}
+.logo{height:96px;display:flex;align-items:center;margin-bottom:auto}
+.logo svg{height:88px}.logo img{width:min(260px,100%);height:auto}
+.logo b{font:700 40px/1 Montserrat,Arial,sans-serif}
+h2{margin:28px 0 6px;font:700 clamp(22px,2.6vw,30px)/1.15 Montserrat,Arial,sans-serif;letter-spacing:-.01em}
+#list p{margin:0 0 22px;max-width:36ch}
+.go{align-self:flex-start;display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:999px;font-weight:600;background:#fff;color:#0a0a0a}
+.mango .go{background:#0a0a0a;color:#fff}
+#list a.sound{background:#000}
+.sound .go{background:linear-gradient(90deg,#2f6a9c,#23804d);color:#fff}
+@media(hover:hover){#list a:hover .go{text-decoration:underline;text-underline-offset:3px}}
+@media(max-width:680px){#list a{min-height:0}.logo{height:72px}.logo svg{height:68px}.logo img{width:210px}h2{margin-top:20px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<svg viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset=".28" stop-color="#FFD600"/><stop offset="1" stop-color="#FF6A00"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="#0A0A0A"/><g fill="url(#g)" transform="translate(125 88) scale(.66329) translate(-350 -109)"><path d="M718 245H565C484 245 424 290 398 366L366 485C344 560 385 581 443 571C610 558 718 439 718 280Z"/><path d="M535 229C555 166 615 113 682 118C699 120 720 119 734 118C710 176 667 225 592 225C569 225 550 225 535 229Z"/></g></svg>
+<h1>Mango Marketing CRMs</h1>
+</header>
+<div id="list"></div>
+</main>
+<script>
+{
+// To add a client: copy one line, then change the name, text and link.
+// "logo" is optional. Without it, the button shows the client's first letter.
+const mark='<svg viewBox="355 112 384 464" fill="#0a0a0a" aria-hidden="true"><path d="M718 245H565C484 245 424 290 398 366L366 485C344 560 385 581 443 571C610 558 718 439 718 280Z"/><path d="M535 229C555 166 615 113 682 118C699 120 720 119 734 118C710 176 667 225 592 225C569 225 550 225 535 229Z"/></svg>';
+const CRMS=[
+  {name:'Mango Marketing',text:'Our leads, clients, tasks and invoices.',link:'https://nsocia01.github.io/mango-crm/',look:'mango',logo:mark},
+  {name:'Soundwave Entertainment',text:'DJ inquiries, bookings, deposits and the event calendar.',link:'https://claude.ai/artifact/FRz2YvxDJDtziS7iXK4aTM',look:'sound',logo:'<img src="soundwave-logo.png" width="720" height="223" alt="">'},
+  {name:'Site Studio',text:'Draft, edit and export client websites.',link:'https://claude.ai/artifact/KHuT85bDGxGqz4BE9xTjBR',go:'Open Site Studio',logo:mark.replace('#0a0a0a','#ffd600')}
+];
+document.getElementById('list').innerHTML=CRMS.map(c=>`<a class="${c.look||''}" href="${c.link}" target="_blank" rel="noopener"><span class="logo">${c.logo||`<b>${c.name[0]}</b>`}</span><h2>${c.name}</h2><p>${c.text}</p><span class="go">${c.go||'Open CRM'}</span></a>`).join('');
+}
+</script>
+</body>
+</html>
