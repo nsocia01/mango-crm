@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- Goes on the business's own website as review/index.html. The link in each text opens it; it notes
+     the visit so no reminder goes out, then moves on to Google. Change the two addresses below. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex">
+<title>Leave a review</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;padding:24px;font:18px/1.5 system-ui,sans-serif}a{color:inherit}</style>
+</head>
+<body>
+<p>Opening Google reviews. <a id="go" href="https://search.google.com/local/writereview?placeid=PLACE_ID">Tap here if nothing happens.</a></p>
+<script>
+  const TOOL = 'https://pmfzasxbjbwjfllejvhb.supabase.co/functions/v1/review-tool/opened';
+  const code = new URLSearchParams(location.search).get('c'), go = () => location.replace(document.getElementById('go').href);
+  if (code) Promise.race([fetch(TOOL, { method: 'POST', body: code, keepalive: true }), new Promise(r => setTimeout(r, 1500))]).then(go, go);
+  else go();
+</script>
+</body>
+</html>
